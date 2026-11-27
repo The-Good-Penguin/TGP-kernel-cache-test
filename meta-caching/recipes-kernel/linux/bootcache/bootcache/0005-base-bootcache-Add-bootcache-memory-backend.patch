@@ -50,7 +50,7 @@ new file mode 100644
 index 000000000000..c93d4d8f27ea
 --- /dev/null
 +++ b/drivers/base/bootcache_backend_memory.c
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,224 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#define DEBUG 1
 +#include <linux/unaligned.h>
@@ -137,12 +137,16 @@ index 000000000000..c93d4d8f27ea
 +		/* Check if will go outside the bounds */
 +		if (((u8 *)current_ptr + sizeof(struct cache_memory_store_entry) +
 +				data_length + key_length + 1) > (u8 *)max_address) {
++			pr_warn("%s: memory for entry %d would go out-of-bounds (store size=%zu, cur=%px," \
++				 "max=%px, entry_sz=%d, data_len=%zu, key_len=%zu)\n", DRIVER_NAME, i, rmem->size, current_ptr,
++				 max_address, sizeof(struct cache_memory_store_entry), data_length, key_length);
 +			ret = -ENOMEM;
 +			goto error;
 +		}
 +
 +		new_entry = kzalloc(sizeof(*new_entry), GFP_KERNEL);
 +		if (!new_entry) {
++			pr_warn("%s: failed to allocate entry %d\n", DRIVER_NAME, i);
 +			ret = -ENOMEM;
 +			goto error;
 +		}
@@ -157,6 +161,7 @@ index 000000000000..c93d4d8f27ea
 +			kfree(new_entry->key);
 +			kfree(new_entry->data);
 +			kfree(new_entry);
++			pr_warn("%s: failed to allocate fields for entry %d\n", DRIVER_NAME, i);
 +			ret = -ENOMEM;
 +			goto error;
 +		}
@@ -192,6 +197,7 @@ index 000000000000..c93d4d8f27ea
 +			data_length + key_length + 1;
 +		if ((u8 *)current_ptr + sizeof(struct cache_memory_store_entry)
 +				> (u8 *)max_address) {
++			pr_warn("%s: no space for next entry after %d\n", DRIVER_NAME, i);
 +			ret = -ENOMEM;
 +			goto error;
 +		}
