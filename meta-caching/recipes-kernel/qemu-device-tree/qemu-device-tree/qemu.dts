@@ -17,21 +17,23 @@
 	};
 
 	memory@40000000 {
-		reg = <0x00 0x40000000 0x00 0x100000000>;
 		device_type = "memory";
+		reg = <0x0 0x40000000 0 0x80000000>,
+		      <0x1 0x00000000 0 0x80000000>;
 	};
+	
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
 
-    reserved-memory {
-        #address-cells = <2>;
-        #size-cells = <2>;
-        ranges;
-
-        bootcache_reserved: bootcache-reserved@BFFF0000 {
-            no-map;
-            reg = <0x00 0xBFFF0000 0x00 0x10000>;
+		bootcache_reserved: bootcache-reserved@BFFF0000 {
+			no-map;
+			reg = <0x00 0xBFFF0000 0x00 0x10000>;
 			label = "bootcache_backend_memory";
-        };
-    };
+		};
+	};
+	
 	bootcache-backend@BFFF0000 {
 		compatible = "linux,backend-backend-memory";
 		reg = <0x00 0xBFFF0000 0x00 0x10000>;
