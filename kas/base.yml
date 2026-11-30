@@ -17,7 +17,7 @@ repos:
     url: http://git.openembedded.org/meta-openembedded
     path: layers/meta-openembedded
     branch: scarthgap
-    commit: b0c2c648a1af89e7a8dd4c2ec841f3bc0ed0ccb9
+    commit: 96c2c78e13ff1b954715ff3c6d26bddd50a02509
     layers:
       meta-oe:
       meta-networking:
@@ -43,4 +43,4 @@ local_conf_header:
     IMAGE_LINGUAS ?= "en-gb"
   01_kernel: |
     require conf/linux-mainline/stable.inc
-    PREFERRED_VERSION_linux-stable = "7.1%"
+    PREFERRED_VERSION_linux-stable = "7.3%"

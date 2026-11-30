@@ -1,0 +1,113 @@
+From aaf64426cb5065da203591fc4484160cf2635cda Mon Sep 17 00:00:00 2001
+From: B Tester <btester@thegoodpenguin.co.uk>
+Date: Mon, 30 Nov 2026 16:04:25 +0000
+Subject: [PATCH 6/7] crypto: use bootcache to cache fastest algorithm
+
+---
+ lib/raid/xor/xor-core.c | 72 ++++++++++++++++++++++++++++-------------
+ 1 file changed, 50 insertions(+), 22 deletions(-)
+
+diff --git a/lib/raid/xor/xor-core.c b/lib/raid/xor/xor-core.c
+index f9d61b096b11..e60b4ee9d7f1 100644
+--- a/lib/raid/xor/xor-core.c
++++ b/lib/raid/xor/xor-core.c
+@@ -12,6 +12,7 @@
+ #include <linux/raid/xor.h>
+ #include <linux/preempt.h>
+ #include <linux/static_call.h>
++#include <linux/bootcache.h>
+ #include "xor_impl.h"
+ 
+ DEFINE_STATIC_CALL_NULL(xor_gen_impl, *xor_block_8regs.xor_gen);
+@@ -76,6 +77,17 @@ void __init xor_force(struct xor_block_template *tmpl)
+ #define NR_SRCS		4
+ #define REPS		800U
+ 
++static struct xor_block_template *
++xor_get_template_by_name(char *fastest_name)
++{
++	struct xor_block_template *f;
++
++	for (f = template_list; f; f = f->next)
++		if (!strcmp(f->name, fastest_name))
++			return f;
++	return NULL;
++}
++
+ static void __init do_xor_speed(struct xor_block_template *tmpl, void *dest,
+ 		void *srcs[NR_SRCS])
+ {
+@@ -104,32 +116,48 @@ static int __init calibrate_xor_blocks(void)
+ 	void *srcs[NR_SRCS];
+ 	void *buf, *dest;
+ 	int i;
++	char cached_name[32];
++	int ret;
+ 
+ 	if (forced_template)
+ 		return 0;
+-
+-	buf = kmalloc(BENCH_SIZE * (NR_SRCS + 1), GFP_KERNEL);
+-	if (!buf) {
+-		pr_warn("xor: Yikes!  No memory available.\n");
+-		return -ENOMEM;
+-	}
+-	get_random_bytes(buf, BENCH_SIZE * (NR_SRCS + 1));
+-	dest = buf;
+-	for (i = 0; i < NR_SRCS; i++)
+-		srcs[i] = buf + (i + 1) * BENCH_SIZE;
+-
+-	pr_info("xor: measuring software checksum speed\n");
+-	fastest = template_list;
+-	for (f = template_list; f; f = f->next) {
+-		do_xor_speed(f, dest, srcs);
+-		if (f->speed > fastest->speed)
+-			fastest = f;
++		
++	ret = bootcache_get_string("xor_blocks_fastest",
++			cached_name, sizeof(cached_name));
++	if (!ret)
++		fastest = xor_get_template_by_name(cached_name);
++
++	if (fastest) {
++		static_call_update(xor_gen_impl, fastest->xor_gen);
++		pr_info("xor: using function: %s (cached entry)\n",
++		       fastest->name);
++	} else {
++		buf = kmalloc(BENCH_SIZE * (NR_SRCS + 1), GFP_KERNEL);
++		if (!buf) {
++			pr_warn("xor: Yikes!  No memory available.\n");
++			return -ENOMEM;
++		}
++		get_random_bytes(buf, BENCH_SIZE * (NR_SRCS + 1));
++		dest = buf;
++		for (i = 0; i < NR_SRCS; i++)
++			srcs[i] = buf + (i + 1) * BENCH_SIZE;
++
++		pr_info("xor: measuring software checksum speed\n");
++		fastest = template_list;
++		for (f = template_list; f; f = f->next) {
++			do_xor_speed(f, dest, srcs);
++			if (f->speed > fastest->speed)
++				fastest = f;
++		}
++		
++		bootcache_set_string("xor_blocks_fastest", fastest->name);
++		
++		static_call_update(xor_gen_impl, fastest->xor_gen);
++		pr_info("xor: using function: %s (%d MB/sec)\n",
++			   fastest->name, fastest->speed);
++
++		kfree(buf);
+ 	}
+-	static_call_update(xor_gen_impl, fastest->xor_gen);
+-	pr_info("xor: using function: %s (%d MB/sec)\n",
+-	       fastest->name, fastest->speed);
+-
+-	kfree(buf);
+ 	return 0;
+ }
+ #undef NR_SRCS
+-- 
+2.53.0
+
