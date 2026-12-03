@@ -1,16 +1,52 @@
-From 551cc11b7a16f463d12e1730a364a5f45013a8d2 Mon Sep 17 00:00:00 2001
+From e676c362787b54f68513dd53194d797459ca2438 Mon Sep 17 00:00:00 2001
 From: B Tester <btester@thegoodpenguin.co.uk>
 Date: Tue, 1 Dec 2026 16:22:14 +0000
 Subject: [PATCH] base: bootcache: add acpi backend
 
 ---
+ drivers/acpi/tables.c                 |  24 ++--
  drivers/base/Kconfig                  |   6 +
  drivers/base/Makefile                 |   1 +
- drivers/base/bootcache_backend_acpi.c | 185 ++++++++++++++++++++++++++
+ drivers/base/bootcache_backend_acpi.c | 187 ++++++++++++++++++++++++++
  include/acpi/actbl2.h                 |  16 +++
- 4 files changed, 208 insertions(+)
+ 5 files changed, 222 insertions(+), 12 deletions(-)
  create mode 100644 drivers/base/bootcache_backend_acpi.c
 
+diff --git a/drivers/acpi/tables.c b/drivers/acpi/tables.c
+index aaa1de79bccf..754515403972 100644
+--- a/drivers/acpi/tables.c
++++ b/drivers/acpi/tables.c
+@@ -398,18 +398,18 @@ static u8 __init acpi_table_checksum(u8 *buffer, u32 length)
+ 
+ /* All but ACPI_SIG_RSDP and ACPI_SIG_FACS: */
+ static const char table_sigs[][ACPI_NAMESEG_SIZE] __nonstring_array __initconst = {
+-	ACPI_SIG_BERT, ACPI_SIG_BGRT, ACPI_SIG_CPEP, ACPI_SIG_ECDT,
+-	ACPI_SIG_EINJ, ACPI_SIG_ERST, ACPI_SIG_HEST, ACPI_SIG_MADT,
+-	ACPI_SIG_MSCT, ACPI_SIG_SBST, ACPI_SIG_SLIT, ACPI_SIG_SRAT,
+-	ACPI_SIG_ASF,  ACPI_SIG_BOOT, ACPI_SIG_DBGP, ACPI_SIG_DMAR,
+-	ACPI_SIG_HPET, ACPI_SIG_IBFT, ACPI_SIG_IVRS, ACPI_SIG_MCFG,
+-	ACPI_SIG_MCHI, ACPI_SIG_SLIC, ACPI_SIG_SPCR, ACPI_SIG_SPMI,
+-	ACPI_SIG_TCPA, ACPI_SIG_UEFI, ACPI_SIG_WAET, ACPI_SIG_WDAT,
+-	ACPI_SIG_WDDT, ACPI_SIG_WDRT, ACPI_SIG_DSDT, ACPI_SIG_FADT,
+-	ACPI_SIG_PSDT, ACPI_SIG_RSDT, ACPI_SIG_XSDT, ACPI_SIG_SSDT,
+-	ACPI_SIG_IORT, ACPI_SIG_NFIT, ACPI_SIG_HMAT, ACPI_SIG_PPTT,
+-	ACPI_SIG_NHLT, ACPI_SIG_AEST, ACPI_SIG_CEDT, ACPI_SIG_AGDI,
+-	ACPI_SIG_NBFT, ACPI_SIG_SWFT, ACPI_SIG_MPAM};
++	ACPI_SIG_BCHE, ACPI_SIG_BERT, ACPI_SIG_BGRT, ACPI_SIG_CPEP,
++	ACPI_SIG_ECDT, ACPI_SIG_EINJ, ACPI_SIG_ERST, ACPI_SIG_HEST,
++	ACPI_SIG_MADT, ACPI_SIG_MSCT, ACPI_SIG_SBST, ACPI_SIG_SLIT,
++	ACPI_SIG_SRAT, ACPI_SIG_ASF,  ACPI_SIG_BOOT, ACPI_SIG_DBGP,
++	ACPI_SIG_DMAR, ACPI_SIG_HPET, ACPI_SIG_IBFT, ACPI_SIG_IVRS,
++	ACPI_SIG_MCFG, ACPI_SIG_MCHI, ACPI_SIG_SLIC, ACPI_SIG_SPCR,
++	ACPI_SIG_SPMI, ACPI_SIG_TCPA, ACPI_SIG_UEFI, ACPI_SIG_WAET,
++	ACPI_SIG_WDAT, ACPI_SIG_WDDT, ACPI_SIG_WDRT, ACPI_SIG_DSDT,
++	ACPI_SIG_FADT, ACPI_SIG_PSDT, ACPI_SIG_RSDT, ACPI_SIG_XSDT,
++	ACPI_SIG_SSDT, ACPI_SIG_IORT, ACPI_SIG_NFIT, ACPI_SIG_HMAT,
++	ACPI_SIG_PPTT, ACPI_SIG_NHLT, ACPI_SIG_AEST, ACPI_SIG_CEDT,
++	ACPI_SIG_AGDI, ACPI_SIG_NBFT, ACPI_SIG_SWFT, ACPI_SIG_MPAM};
+ 
+ #define ACPI_HEADER_SIZE sizeof(struct acpi_table_header)
+ 
 diff --git a/drivers/base/Kconfig b/drivers/base/Kconfig
 index 55a0d09f251e..4d288e285401 100644
 --- a/drivers/base/Kconfig
@@ -42,10 +78,10 @@ index 0f170749c6a8..8ea14e2d1bf4 100644
  obj-$(CONFIG_ISA_BUS_API)	+= isa.o
 diff --git a/drivers/base/bootcache_backend_acpi.c b/drivers/base/bootcache_backend_acpi.c
 new file mode 100644
-index 000000000000..57ddf9ac1475
+index 000000000000..8a0fcd223b0d
 --- /dev/null
 +++ b/drivers/base/bootcache_backend_acpi.c
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,187 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#define DEBUG 1
 +#include <linux/unaligned.h>
@@ -99,7 +135,9 @@ index 000000000000..57ddf9ac1475
 +	
 +	current_ptr = (const unsigned char *)bootcache_table->entries;
 +	entry_count = bootcache_table->num_entries;
-+
++	
++	printk("%s: found ACPI bootcache table of total size %u with %u reported cacche entries\n", DRIVER_NAME, bootcache_table->header.length, entry_count);
++	
 +	for (i = 0; i < entry_count; i++) {
 +		struct cache_acpi_store_entry *entry;
 +		struct bootcache_entry *new_entry = NULL;
