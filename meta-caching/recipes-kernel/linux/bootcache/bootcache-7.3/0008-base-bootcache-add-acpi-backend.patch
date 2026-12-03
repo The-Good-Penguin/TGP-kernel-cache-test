@@ -1,4 +1,4 @@
-From e676c362787b54f68513dd53194d797459ca2438 Mon Sep 17 00:00:00 2001
+From ccfb368b238ebead5c112fa672d11629d28d6d90 Mon Sep 17 00:00:00 2001
 From: B Tester <btester@thegoodpenguin.co.uk>
 Date: Tue, 1 Dec 2026 16:22:14 +0000
 Subject: [PATCH] base: bootcache: add acpi backend
@@ -7,9 +7,13 @@ Subject: [PATCH] base: bootcache: add acpi backend
  drivers/acpi/tables.c                 |  24 ++--
  drivers/base/Kconfig                  |   6 +
  drivers/base/Makefile                 |   1 +
- drivers/base/bootcache_backend_acpi.c | 187 ++++++++++++++++++++++++++
- include/acpi/actbl2.h                 |  16 +++
- 5 files changed, 222 insertions(+), 12 deletions(-)
+ drivers/base/bootcache_acpi_helper.c  |  28 ++++
+ drivers/base/bootcache_acpi_helper.h  |  43 ++++++
+ drivers/base/bootcache_backend_acpi.c | 196 ++++++++++++++++++++++++++
+ include/acpi/actbl2.h                 |  17 +++
+ 7 files changed, 303 insertions(+), 12 deletions(-)
+ create mode 100644 drivers/base/bootcache_acpi_helper.c
+ create mode 100644 drivers/base/bootcache_acpi_helper.h
  create mode 100644 drivers/base/bootcache_backend_acpi.c
 
 diff --git a/drivers/acpi/tables.c b/drivers/acpi/tables.c
@@ -76,12 +80,95 @@ index 0f170749c6a8..8ea14e2d1bf4 100644
  obj-$(CONFIG_DEVTMPFS)	+= devtmpfs.o
  obj-y			+= power/
  obj-$(CONFIG_ISA_BUS_API)	+= isa.o
+diff --git a/drivers/base/bootcache_acpi_helper.c b/drivers/base/bootcache_acpi_helper.c
+new file mode 100644
+index 000000000000..7a1a16af37e8
+--- /dev/null
++++ b/drivers/base/bootcache_acpi_helper.c
+@@ -0,0 +1,28 @@
++#include <linux/string.h>
++#include <linux/errno.h>
++#include <linux/acpi.h>
++
++#include "bootcache_acpi_helper.h"
++
++u8* aml_get_int(const char* expected_tag, char* ptr) {
++	if (*((u8*)(ptr++)) != AML_VARIABLE_MAGIC) {
++		pr_err("%s: unexpected table format!", DRIVER_NAME);
++		return NULL;
++	} 
++	if (strncmp(ptr, expected_tag, ACPI_NAMESEG_SIZE) != 0) {		
++		pr_err("%s: unexpected variable tag: expected %.*s, got %.*s", DRIVER_NAME, ACPI_NAMESEG_SIZE, expected_tag, ACPI_NAMESEG_SIZE, ptr);
++		return NULL;
++	}
++	ptr++;
++	switch *((u8*)(ptr++)) {
++		case AML_VAR_U8: 
++			*val = *((u8*)(ptr));
++		case AML_VAR_U16: 
++			*val = *((u16*)(ptr));
++		case AML_VAR_U32: 
++			*val = *((u32*)(ptr));
++		default:
++			pr_err("%s: unexpected variable type 0x%02x\n", (ptr-1));
++			return NULL;
++	}
++}
+diff --git a/drivers/base/bootcache_acpi_helper.h b/drivers/base/bootcache_acpi_helper.h
+new file mode 100644
+index 000000000000..0430936c6e7a
+--- /dev/null
++++ b/drivers/base/bootcache_acpi_helper.h
+@@ -0,0 +1,43 @@
++#include <linux/types.h>
++
++#define AML_VARIABLE_MAGIC 0x08
++#define AML_VAR_U8         0x0A
++#define AML_VAR_U16        0x0B
++#define AML_VAR_U32        0x0C
++
++// TODO: one would assume there was a centralised API for this ACPI/AML
++//       variable parsing but I haven't been able to find it....
++//       Implement very basic subset to meet our needs for now
++
++u8* aml_get_int(const char* expected_tag, char* ptr, u32* val);
++
++#include <linux/string.h>
++#include <linux/errno.h>
++#include <linux/acpi.h>
++
++
++u8* aml_get_int(const char* expected_tag, char* ptr, u32* val) {
++	if (*((u8*)(ptr++)) != AML_VARIABLE_MAGIC) {
++		pr_err("%s: unexpected table format!", DRIVER_NAME);
++		return NULL;
++	} 
++	if (strncmp(ptr, expected_tag, ACPI_NAMESEG_SIZE) != 0) {		
++		pr_err("%s: unexpected variable tag: expected %.*s, got %.*s", DRIVER_NAME, ACPI_NAMESEG_SIZE, expected_tag, ACPI_NAMESEG_SIZE, ptr);
++		return NULL;
++	}
++	ptr += ACPI_NAMESEG_SIZE;
++	switch (*((u8*)(ptr++))) {
++		case AML_VAR_U8: 
++			*val = *((u8*)(ptr));
++			return ptr;
++		case AML_VAR_U16: 
++			*val = *((u16*)(ptr));
++			return ptr;
++		case AML_VAR_U32: 
++			*val = *((u32*)(ptr));
++			return ptr;
++		default:
++			pr_err("%s: unexpected variable type 0x%02x\n", DRIVER_NAME, *(ptr-1));
++			return NULL;
++	}
++}
 diff --git a/drivers/base/bootcache_backend_acpi.c b/drivers/base/bootcache_backend_acpi.c
 new file mode 100644
-index 000000000000..8a0fcd223b0d
+index 000000000000..94c31b3be487
 --- /dev/null
 +++ b/drivers/base/bootcache_backend_acpi.c
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,196 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#define DEBUG 1
 +#include <linux/unaligned.h>
@@ -108,8 +195,10 @@ index 000000000000..8a0fcd223b0d
 +#include <linux/bootcache.h>
 +
 +#define DRIVER_NAME "bootcache_acpi_backend"
++#include "bootcache_acpi_helper.h"
 +
 +#define BOOTCACHE_ACPI_TABLE_ID "BOOTCACHE"
++
 +
 +/*
 + * This defines a cache entry as stored.
@@ -128,16 +217,23 @@ index 000000000000..8a0fcd223b0d
 +	u32 entry_count;	
 +	const void* max_address;
 +	
-+	struct acpi_table_bche* bootcache_table = (struct acpi_table_bche*)table;
++	struct acpi_table_bche* bootcache_table = (struct acpi_table_bche*)table;	
 +	
++	current_ptr = aml_get_int("CNT_", bootcache_table->data, &entry_count);
++	if (current_ptr == NULL) {
++		pr_err("%s: failed to parse BCHE ACPI table\n", DRIVER_NAME);
++		return -EINVAL;
++	}
++	
++	/*
 +	max_address = (const u8 *)bootcache_table->entries + 
 +	       (bootcache_table->header.length - sizeof(struct acpi_table_bche));
-+	
 +	current_ptr = (const unsigned char *)bootcache_table->entries;
-+	entry_count = bootcache_table->num_entries;
++	*/
++	max_address = (const u8 *)bootcache_table+bootcache_table->header.length;
 +	
 +	printk("%s: found ACPI bootcache table of total size %u with %u reported cacche entries\n", DRIVER_NAME, bootcache_table->header.length, entry_count);
-+	
++		
 +	for (i = 0; i < entry_count; i++) {
 +		struct cache_acpi_store_entry *entry;
 +		struct bootcache_entry *new_entry = NULL;
@@ -270,7 +366,7 @@ index 000000000000..8a0fcd223b0d
 +MODULE_LICENSE("GPL");
 +MODULE_AUTHOR("btester@thegoodpenguin.co.uk");
 diff --git a/include/acpi/actbl2.h b/include/acpi/actbl2.h
-index baef525367b5..690a5b98d768 100644
+index baef525367b5..c73d6a263604 100644
 --- a/include/acpi/actbl2.h
 +++ b/include/acpi/actbl2.h
 @@ -27,6 +27,7 @@
@@ -281,7 +377,7 @@ index baef525367b5..690a5b98d768 100644
  #define ACPI_SIG_CCEL           "CCEL"	/* CC Event Log Table */
  #define ACPI_SIG_CDAT           "CDAT"	/* Coherent Device Attribute Table */
  #define ACPI_SIG_ERDT           "ERDT"	/* Enhanced Resource Director Technology */
-@@ -437,6 +438,21 @@ struct acpi_table_bdat {
+@@ -437,6 +438,22 @@ struct acpi_table_bdat {
  	struct acpi_generic_address gas;
  };
  
@@ -294,9 +390,10 @@ index baef525367b5..690a5b98d768 100644
 + ******************************************************************************/
 +
 +struct acpi_table_bche {
-+	struct acpi_table_header header;
-+	u32 num_entries;
-+	u8 entries[];	
++	struct acpi_table_header header;	
++	u8 data[];
++	// AML UInt Variable "CNT" containg entry count
++	// followed by AML buffer containing cache data
 +};
 +
 +
