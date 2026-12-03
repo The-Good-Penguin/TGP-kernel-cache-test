@@ -5,9 +5,12 @@ header:
 machine: qemux86-64
 local_conf_header:
   10_base: |
+    KBUILD_DEFCONFIG = "x86_64_defconfig"
     hostname:pn-base-files = "qemutest"
-    IMAGE_FSTYPES:append = " wic.qcow2"
+    IMAGE_FSTYPES:append = " wic.qcow2 cpio.gz "
+    INITRAMFS_IMAGE = "core-image-minimal-initramfs"
+    INITRAMFS_IMAGE_BUNDLE = "0"
   99_grub: |
     GRUB_BOOT_IMAGE = "grub-efi"
+    INITRD_IMAGE_LIVE = "core-image-minimal-initramfs"
     WKS_FILE = "qemu-grub.wks"
-

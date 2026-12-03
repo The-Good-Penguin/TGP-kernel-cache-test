@@ -9,4 +9,5 @@ SRC_URI += " \
     file://0005-dt-bindings-bootcache-Add-bindings-for-bootcache.patch \
     file://0006-crypto-use-bootcache-to-cache-fastest-algorithm.patch\ 
     file://0007-raid6-add-bootcache.patch \
+    file://0008-base-bootcache-add-acpi-backend.patch \
 "

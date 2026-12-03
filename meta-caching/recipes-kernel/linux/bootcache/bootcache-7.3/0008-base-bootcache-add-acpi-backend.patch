@@ -1,0 +1,270 @@
+From 551cc11b7a16f463d12e1730a364a5f45013a8d2 Mon Sep 17 00:00:00 2001
+From: B Tester <btester@thegoodpenguin.co.uk>
+Date: Tue, 1 Dec 2026 16:22:14 +0000
+Subject: [PATCH] base: bootcache: add acpi backend
+
+---
+ drivers/base/Kconfig                  |   6 +
+ drivers/base/Makefile                 |   1 +
+ drivers/base/bootcache_backend_acpi.c | 185 ++++++++++++++++++++++++++
+ include/acpi/actbl2.h                 |  16 +++
+ 4 files changed, 208 insertions(+)
+ create mode 100644 drivers/base/bootcache_backend_acpi.c
+
+diff --git a/drivers/base/Kconfig b/drivers/base/Kconfig
+index 55a0d09f251e..4d288e285401 100644
+--- a/drivers/base/Kconfig
++++ b/drivers/base/Kconfig
+@@ -115,6 +115,12 @@ config BOOTCACHE
+ 		bool "command line backend"
+ 		help
+ 		  A backend that reads the cache data from the kernel comamnd line.
++ 
++	config BOOTCACHE_BACKEND_ACPI
++		bool "ACPI table backend"
++		depends on ACPI && EFI_CUSTOM_SSDT_OVERLAYS
++		help
++		  A backend that reads the cache data from an ACPI table.
+ 
+ 	endchoice
+ 	endif
+diff --git a/drivers/base/Makefile b/drivers/base/Makefile
+index 0f170749c6a8..8ea14e2d1bf4 100644
+--- a/drivers/base/Makefile
++++ b/drivers/base/Makefile
+@@ -12,6 +12,7 @@ obj-$(CONFIG_BOOTCACHE)    += bootcache.o
+ obj-$(CONFIG_BOOTCACHE_BACKEND_TEST)    += bootcache_backend_test.o
+ obj-$(CONFIG_BOOTCACHE_BACKEND_MEMORY)    += bootcache_backend_memory.o
+ obj-$(CONFIG_BOOTCACHE_BACKEND_CMDLINE)    += bootcache_backend_cmdline.o
++obj-$(CONFIG_BOOTCACHE_BACKEND_ACPI)    += bootcache_backend_acpi.o
+ obj-$(CONFIG_DEVTMPFS)	+= devtmpfs.o
+ obj-y			+= power/
+ obj-$(CONFIG_ISA_BUS_API)	+= isa.o
+diff --git a/drivers/base/bootcache_backend_acpi.c b/drivers/base/bootcache_backend_acpi.c
+new file mode 100644
+index 000000000000..57ddf9ac1475
+--- /dev/null
++++ b/drivers/base/bootcache_backend_acpi.c
+@@ -0,0 +1,185 @@
++// SPDX-License-Identifier: GPL-2.0
++#define DEBUG 1
++#include <linux/unaligned.h>
++#include <linux/crc32.h>
++#include <linux/hex.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/kernel.h>
++#include <linux/slab.h>
++#include <linux/hashtable.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_device.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/platform_device.h>
++#include <linux/string.h>
++#include <linux/types.h>
++#include <linux/errno.h>
++#include <linux/kconfig.h>
++#include <linux/kobject.h>
++#include <linux/sysfs.h>
++#include <linux/acpi.h>
++
++#include <linux/bootcache.h>
++
++#define DRIVER_NAME "bootcache_acpi_backend"
++
++#define BOOTCACHE_ACPI_TABLE_ID "BOOTCACHE"
++
++/*
++ * This defines a cache entry as stored.
++ */
++struct cache_acpi_store_entry {
++	u32 key_length;
++	u32 data_length;
++	u8 data_type;
++	u8 data[];
++} __packed;
++
++static int __init acpi_parse_bootcache(struct acpi_table_header *table)
++{
++	int i;
++	const u8 *current_ptr;
++	u32 entry_count;	
++	const void* max_address;
++	
++	struct acpi_table_bche* bootcache_table = (struct acpi_table_bche*)table;
++	
++	max_address = (const u8 *)bootcache_table->entries + 
++	       (bootcache_table->header.length - sizeof(struct acpi_table_bche));
++	
++	current_ptr = (const unsigned char *)bootcache_table->entries;
++	entry_count = bootcache_table->num_entries;
++
++	for (i = 0; i < entry_count; i++) {
++		struct cache_acpi_store_entry *entry;
++		struct bootcache_entry *new_entry = NULL;
++		size_t data_length, key_length;
++		u8 *src, *dest;
++		int j;
++
++		if (((u8 *)current_ptr + sizeof(struct cache_acpi_store_entry)) > (u8 *)max_address) {
++			pr_err("%s: Header boundary check failed before entry %d\n", DRIVER_NAME, i);
++			return -ENOMEM;
++		}
++
++		entry = (struct cache_acpi_store_entry *)current_ptr;
++		data_length = get_unaligned(&entry->data_length);
++		key_length = get_unaligned(&entry->key_length);
++
++		/* Check if will go outside the bounds */
++		if (((u8 *)current_ptr + sizeof(struct cache_acpi_store_entry) +
++				data_length + key_length + 1) > (u8 *)max_address) {
++			pr_warn("%s: memory for entry %d would go out-of-bounds", DRIVER_NAME, i);
++			return -ENOMEM;
++		}
++
++		new_entry = kzalloc(sizeof(*new_entry), GFP_KERNEL);
++		if (!new_entry) {
++			pr_warn("%s: failed to allocate entry %d\n", DRIVER_NAME, i);
++			return -ENOMEM;
++		}
++
++		new_entry->len = data_length;
++		new_entry->key = kzalloc(key_length+1, GFP_KERNEL);
++		new_entry->data = kzalloc(data_length, GFP_KERNEL);
++
++		if (!new_entry->key || !new_entry->data) {
++			pr_err("%s: Memory Allocation error creating new_entry data\n",
++				DRIVER_NAME);
++			kfree(new_entry->key);
++			kfree(new_entry->data);
++			kfree(new_entry);
++			pr_warn("%s: failed to allocate fields for entry %d\n", DRIVER_NAME, i);
++			return -ENOMEM;
++		}
++		/*
++		 * Source data is potentially unaligned, so we copy it with the correct
++		 * access functions
++		 */
++		src = &entry->data[0];
++		dest = new_entry->key;
++		for (j = 0; j < key_length; j++)
++			*dest++ = get_unaligned(src++);
++
++		src = &entry->data[key_length+1];
++		dest = new_entry->data;
++		for (j = 0; j < data_length; j++)
++			*dest++ = get_unaligned(src++);
++
++		pr_debug("%s: Setting up Entry (%d) with key: %s, data length is %zu\n",
++			DRIVER_NAME, i, new_entry->key, new_entry->len);
++
++		/* call the framework provided function */
++		if (bootcache_add_entry(new_entry)) {
++			kfree(new_entry->key);
++			kfree(new_entry->data);
++			kfree(new_entry);
++		}
++
++		/* Sanity check we've got space for the next extry */
++
++		current_ptr += sizeof(struct cache_acpi_store_entry) +
++			data_length + key_length + 1;
++		if ((u8 *)current_ptr + sizeof(struct cache_acpi_store_entry)
++				> (u8 *)max_address) {
++			pr_warn("%s: no space for next entry after %d\n", DRIVER_NAME, i);
++			return -ENOMEM;
++		}
++	}
++	
++	return 0;
++}
++
++/*
++ * This function processes the loaded data and adds each entry to the
++ * system cache via the callbck.
++ */
++static int acpi_backend_load_cache(void)
++{
++	int ret;
++	
++	/*
++	 * If acpi_disabled, bail out
++	 */
++	// if (acpi_disabled)
++	// 	return 1;
++
++	ret = acpi_table_parse(ACPI_SIG_BCHE, acpi_parse_bootcache);
++	if (ret) {
++		pr_warn("%s: No bootcache data found in ACPI tables", DRIVER_NAME);
++		return ret;
++	}
++	return 0;	
++}
++
++static struct bootcache_info cache_info = {
++	.name = "acpi",
++	.load_cache = acpi_backend_load_cache,
++};
++
++static int __init bootcache_backend_init(void)
++{
++	int ret;
++
++	ret = bootcache_register_backend(&cache_info);
++
++	if (ret < 0) {
++		pr_err("%s: bootcache_register_backend() failed with error %d\n",
++			DRIVER_NAME, ret);
++		return ret;
++	}
++	pr_info("%s: Backend loaded\n", DRIVER_NAME);
++
++	return 0;
++}
++
++#if IS_BUILTIN(CONFIG_BOOTCACHE_BACKEND_ACPI)
++core_initcall(bootcache_backend_init);
++#else
++module_init(bootcache_backend_init);
++#endif
++
++MODULE_LICENSE("GPL");
++MODULE_AUTHOR("btester@thegoodpenguin.co.uk");
+diff --git a/include/acpi/actbl2.h b/include/acpi/actbl2.h
+index baef525367b5..690a5b98d768 100644
+--- a/include/acpi/actbl2.h
++++ b/include/acpi/actbl2.h
+@@ -27,6 +27,7 @@
+ #define ACPI_SIG_AGDI           "AGDI"	/* Arm Generic Diagnostic Dump and Reset Device Interface */
+ #define ACPI_SIG_APMT           "APMT"	/* Arm Performance Monitoring Unit table */
+ #define ACPI_SIG_BDAT           "BDAT"	/* BIOS Data ACPI Table */
++#define ACPI_SIG_BCHE           "BCHE"	/* Bootcache Data ACPI Table */
+ #define ACPI_SIG_CCEL           "CCEL"	/* CC Event Log Table */
+ #define ACPI_SIG_CDAT           "CDAT"	/* Coherent Device Attribute Table */
+ #define ACPI_SIG_ERDT           "ERDT"	/* Enhanced Resource Director Technology */
+@@ -437,6 +438,21 @@ struct acpi_table_bdat {
+ 	struct acpi_generic_address gas;
+ };
+ 
++/*******************************************************************************
++ *
++ * BCHE - Bootcache Data ACPI Table
++ *
++ * 
++ *
++ ******************************************************************************/
++
++struct acpi_table_bche {
++	struct acpi_table_header header;
++	u32 num_entries;
++	u8 entries[];	
++};
++
++
+ /*******************************************************************************
+  *
+  * CCEL - CC-Event Log
+-- 
+2.53.0
+
