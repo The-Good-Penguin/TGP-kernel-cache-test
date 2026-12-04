@@ -1,4 +1,4 @@
-From c0c37402fca486dfeaf6fe332bb336a1443a2672 Mon Sep 17 00:00:00 2001
+From aa122bf16d66199da47e7d503be94aec6ad0297b Mon Sep 17 00:00:00 2001
 From: B Tester <btester@thegoodpenguin.co.uk>
 Date: Tue, 1 Dec 2026 16:22:14 +0000
 Subject: [PATCH] base: bootcache: add acpi backend
@@ -7,9 +7,9 @@ Subject: [PATCH] base: bootcache: add acpi backend
  drivers/acpi/tables.c                 |  24 ++--
  drivers/base/Kconfig                  |   6 +
  drivers/base/Makefile                 |   1 +
- drivers/base/bootcache_backend_acpi.c | 192 ++++++++++++++++++++++++++
+ drivers/base/bootcache_backend_acpi.c | 193 ++++++++++++++++++++++++++
  include/acpi/actbl2.h                 |  18 +++
- 5 files changed, 229 insertions(+), 12 deletions(-)
+ 5 files changed, 230 insertions(+), 12 deletions(-)
  create mode 100644 drivers/base/bootcache_backend_acpi.c
 
 diff --git a/drivers/acpi/tables.c b/drivers/acpi/tables.c
@@ -78,10 +78,10 @@ index 0f170749c6a8..8ea14e2d1bf4 100644
  obj-$(CONFIG_ISA_BUS_API)	+= isa.o
 diff --git a/drivers/base/bootcache_backend_acpi.c b/drivers/base/bootcache_backend_acpi.c
 new file mode 100644
-index 000000000000..15be1e05755b
+index 000000000000..d333b3d3f57a
 --- /dev/null
 +++ b/drivers/base/bootcache_backend_acpi.c
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,193 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#define DEBUG 1
 +#include <linux/unaligned.h>
@@ -208,15 +208,16 @@ index 000000000000..15be1e05755b
 +			kfree(new_entry->data);
 +			kfree(new_entry);
 +		}
-+
-+		/* Sanity check we've got space for the next extry */
-+
-+		current_ptr += sizeof(struct cache_acpi_store_entry) +
-+			data_length + key_length + 1;
-+		if ((u8 *)current_ptr + sizeof(struct cache_acpi_store_entry)
-+				> (u8 *)max_address) {
-+			pr_warn("%s: no space for next entry after %d\n", DRIVER_NAME, i);
-+			return -ENOMEM;
++		
++		if (i != (entry_count - 1)) {
++			/* Sanity check we've got space for the next extry */
++			current_ptr += sizeof(struct cache_acpi_store_entry) +
++				data_length + key_length + 1;
++			if ((u8 *)current_ptr + sizeof(struct cache_acpi_store_entry)
++					> (u8 *)max_address) {
++				pr_warn("%s: no space for next entry after %d\n", DRIVER_NAME, i);
++				return -ENOMEM;
++			}
 +		}
 +	}
 +	

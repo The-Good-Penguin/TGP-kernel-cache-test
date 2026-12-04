@@ -196,7 +196,7 @@ if __name__ == "__main__":
         {'key': 'Bootcache Test Three', 'data': 9012, 'data_type': DATA_TYPE_U32},
         {'key': 'Bootcache Test Four', 'data': 0xDEADBEEF, 'data_type': DATA_TYPE_U32},
         {'key': 'Bootcache Test Five', 'data': 0xC0DEBAD0, 'data_type': DATA_TYPE_U32},
-        {'key': 'raid6_best_algo', 'data': 'neonx4', 'data_type': DATA_TYPE_STRING},
+        {'key': 'raid6_best_algo', 'data': 'avx2x4', 'data_type': DATA_TYPE_STRING},
         {'key': 'xor_blocks_fastest', 'data': '8regs', 'data_type': DATA_TYPE_STRING}
     ]
 

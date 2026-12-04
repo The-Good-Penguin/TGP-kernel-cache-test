@@ -67,7 +67,7 @@ new file mode 100644
 index 000000000000..526cc41441eb
 --- /dev/null
 +++ b/drivers/base/bootcache_backend_cmdline.c
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,176 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#define DEBUG 1
 +#include <linux/unaligned.h>
@@ -210,7 +210,6 @@ index 000000000000..526cc41441eb
 +	}
 +	}
 +
-+error:
 +	kfree(working_str);
 +
 +	return ret;
