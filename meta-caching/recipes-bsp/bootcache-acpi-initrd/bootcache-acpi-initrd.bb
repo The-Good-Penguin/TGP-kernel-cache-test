@@ -3,7 +3,11 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
-SRC_URI = "file://bootcache.asl"
+SRC_URI = "\
+    file://bootcache.asl \
+    file://bootcache_packed.bin \
+    file://build_table.c \    
+"
 
 S = "${WORKDIR}"
 
@@ -13,7 +17,12 @@ inherit deploy
 
 
 do_compile() {
-    iasl ${S}/bootcache.asl
+    # iasl ${S}/bootcache.asl
+    
+    ${BUILD_CC} -I${STAGING_KERNEL_DIR}/include ${S}/build_table.c -o ${S}/build_table
+    chmod +x ${S}/build_table 
+    ${S}/build_table ${S}/bootcache_packed.bin ${S}/bootcache.aml
+    
     mkdir -p ${S}/kernel/firmware/acpi
     cp ${S}/bootcache.aml ${S}/kernel/firmware/acpi/
     find kernel | cpio -o -H newc > ${S}/bootcache.cpio 

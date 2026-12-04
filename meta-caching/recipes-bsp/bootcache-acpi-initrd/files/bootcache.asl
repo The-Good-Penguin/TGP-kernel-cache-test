@@ -1,4 +1,4 @@
-DefinitionBlock ("", "BCHE", 2, "BTCCHE", "BTCCHE", 0x00000001)
+DefinitionBlock ("", "BCHE", 2, "BCACHE", "BCACHE", 0x00000001)
 {
     Name (CNT, 13)
     Name (VALS, Buffer (407)
